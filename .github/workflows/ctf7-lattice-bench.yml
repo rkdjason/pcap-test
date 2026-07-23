@@ -1,0 +1,68 @@
+name: ctf7-lattice-bench
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/ctf7-lattice-bench.yml'
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: m23-d072
+            m: 23
+            t: 7
+            delta: '0.72'
+          - tag: m24-d056
+            m: 24
+            t: 7
+            delta: '0.56'
+          - tag: m25-d050
+            m: 25
+            t: 7
+            delta: '0.50'
+          - tag: m27-d043
+            m: 27
+            t: 8
+            delta: '0.43'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SageMath and flatter dependencies
+        run: |
+          sudo apt-get update -qq >/tmp/install.log 2>&1
+          sudo apt-get install -qq -y --no-install-recommends sagemath git cmake g++ make libgmp-dev libmpfr-dev libfplll-dev libeigen3-dev libopenblas-dev >>/tmp/install.log 2>&1
+      - name: Build flatter and fetch solver
+        run: |
+          git clone -q --depth=1 https://github.com/keeganryan/flatter /tmp/flatter
+          cmake -S /tmp/flatter -B /tmp/flatter/build -DCMAKE_BUILD_TYPE=Release >/tmp/build.log 2>&1
+          cmake --build /tmp/flatter/build -j2 >>/tmp/build.log 2>&1
+          sudo cmake --install /tmp/flatter/build >>/tmp/build.log 2>&1
+          sudo ldconfig
+          curl -fsSL https://raw.githubusercontent.com/rkdjason/sum-nbo/ctf-rsa-partial-bits-solver/ctf7/solve.py -o /tmp/solve.py
+      - name: Benchmark ${{ matrix.tag }}
+        env:
+          M: ${{ matrix.m }}
+          T: ${{ matrix.t }}
+          DELTA: ${{ matrix.delta }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          set +e
+          mkdir -p "/tmp/$TAG"
+          timeout 4200s /usr/bin/time -v sage -python /tmp/solve.py --d 0 --a-start 0 --a-end 1 --m "$M" --t "$T" --delta "$DELTA" --work "/tmp/$TAG" 2>&1 | tee "/tmp/$TAG.log"
+          status=${PIPESTATUS[0]}
+          echo "STATUS=$status" | tee -a "/tmp/$TAG.log"
+          echo '=== SUMMARY ==='
+          grep -E 'CONFIG|CANDIDATE|REDUCED|POLYS|ROOT|FOUND_|ERROR|NOT_FOUND|Elapsed|Maximum resident|STATUS' "/tmp/$TAG.log" || true
+          exit 0
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctf7-${{ matrix.tag }}
+          path: /tmp/${{ matrix.tag }}.log
+          retention-days: 2
